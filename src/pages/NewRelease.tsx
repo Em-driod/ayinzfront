@@ -4,8 +4,7 @@ import { Music, Upload, ArrowLeft, Lock, CheckCircle, AlertCircle, Plus, X, User
 import { motion, AnimatePresence } from 'framer-motion';
 import api from '../utils/api';
 import { PLANS } from '../config/plans';
-
-declare const PaystackPop: any;
+import { startSubscriptionPayment } from '../utils/paystack';
 
 const PLAN_TYPES: Record<string, string[]> = {
     basic: ['Single', 'EP', 'Album'],
@@ -236,89 +235,23 @@ export default function NewRelease() {
         }
     };
 
-    const handleUpgrade = async (selectedPlan: typeof PLANS[0]) => {
+    const handleUpgrade = (selectedPlan: typeof PLANS[0]) => {
         setPaymentLoading(true);
         setError('');
-        console.log('--- Paystack Initialization ---');
-        console.log('Selected Plan:', selectedPlan.id, 'Amount:', selectedPlan.amount);
-
-        try {
-            const pstack = (window as any).PaystackPop;
-            if (!pstack) {
-                console.error('PaystackPop not found on window object.');
-                setError('Payment system (Paystack) failed to load. Please refresh the page or check your internet connection.');
-                setPaymentLoading(false);
-                return;
-            }
-
-            const publicKey = import.meta.env.VITE_PAYSTACK_PUBLIC_KEY;
-            console.log('Public Key found:', publicKey ? 'Yes (starts with ' + publicKey.substring(0, 7) + '...)' : 'No');
-            console.log('User Email:', user.email);
-
-            if (!publicKey) {
-                console.error('VITE_PAYSTACK_PUBLIC_KEY is missing in environment variables.');
-                setError('Server configuration error: Public key missing. Please contact support.');
-                setPaymentLoading(false);
-                return;
-            }
-
-            if (!user || !user.email) {
-                console.error('User email missing from local storage:', user);
-                setError('Your account session is missing an email address. Please log out and log back in.');
-                setPaymentLoading(false);
-                return;
-            }
-
-            const handler = pstack.setup({
-                key: publicKey,
-                email: user.email,
-                amount: Math.round(selectedPlan.amount * 100), // Paystack expects amount in kobo
-                currency: 'NGN',
-                callback: function(response: any) {
-                    console.log('Paystack callback received:', response);
-                    const reference = response.reference || response.trxref;
-                    
-                    const verifyAndUpgrade = async () => {
-                        try {
-                            console.log('Verifying payment on backend with ref:', reference);
-                            const res = await api.post('/user/upgrade-subscription', {
-                                subscription: selectedPlan.id,
-                                paymentReference: reference
-                            });
-
-                            console.log('Backend verification successful:', res.data);
-                            // Merge subscription into existing stored user (preserves avatar, etc.)
-                            const storedUser = JSON.parse(localStorage.getItem('user') || '{}');
-                            const updatedUser = { ...storedUser, subscription: res.data.user.subscription };
-                            localStorage.setItem('user', JSON.stringify(updatedUser));
-                            setUser(updatedUser);
-                            setSuccess('Subscription successful! You can now proceed with your release.');
-                            
-                            // Clear error if any
-                            setError('');
-                        } catch (err: any) {
-                            console.error('Backend verification failed:', err.response?.data || err.message);
-                            setError(err.response?.data?.error || 'Payment was successful but backend verification failed. Please contact support with reference: ' + reference);
-                        } finally {
-                            setPaymentLoading(false);
-                        }
-                    };
-
-                    verifyAndUpgrade();
-                },
-                onClose: () => {
-                    console.log('Paystack payment window closed by user.');
-                    setPaymentLoading(false);
-                }
-            });
-
-            console.log('Opening Paystack iframe...');
-            handler.openIframe();
-        } catch (err: any) {
-            console.error('Paystack execution error:', err);
-            setError('An error occurred during payment initialization: ' + (err.message || 'Unknown error'));
-            setPaymentLoading(false);
-        }
+        startSubscriptionPayment({
+            planId: selectedPlan.id,
+            onSuccess: (paidUser) => {
+                // Merge subscription into existing stored user (preserves avatar, etc.)
+                const storedUser = JSON.parse(localStorage.getItem('user') || '{}');
+                const updatedUser = { ...storedUser, subscription: paidUser.subscription };
+                localStorage.setItem('user', JSON.stringify(updatedUser));
+                setUser(updatedUser);
+                setSuccess('Subscription successful! You can now proceed with your release.');
+                setError('');
+            },
+            onError: (msg) => setError(msg),
+            onClose: () => setPaymentLoading(false)
+        });
     };
 
     const allTypes = ['Single', 'EP', 'Album'];

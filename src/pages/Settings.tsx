@@ -3,6 +3,7 @@ import { User, Lock, Shield, CreditCard, Save, Camera, CheckCircle, ChevronRight
 import { motion } from 'framer-motion';
 import api from '../utils/api';
 import { PLANS } from '../config/plans';
+import { startSubscriptionPayment } from '../utils/paystack';
 
 
 export default function Settings() {
@@ -96,60 +97,21 @@ export default function Settings() {
     }
   };
 
-  const handleUpgrade = async (selectedPlan: typeof PLANS[0]) => {
+  const handleUpgrade = (selectedPlan: typeof PLANS[0]) => {
     setPaymentLoading(true);
     setMessage({ type: '', text: '' });
-    try {
-      const pstack = (window as any).PaystackPop;
-      if (!pstack) {
-        setMessage({ type: 'error', text: 'Payment system failed to load. Please refresh.' });
-        setPaymentLoading(false);
-        return;
-      }
-      const publicKey = import.meta.env.VITE_PAYSTACK_PUBLIC_KEY;
-      if (!publicKey) {
-        setMessage({ type: 'error', text: 'Configuration error: Missing Paystack key.' });
-        setPaymentLoading(false);
-        return;
-      }
-      if (!profile.email) {
-        setMessage({ type: 'error', text: 'Account error: Email not found.' });
-        setPaymentLoading(false);
-        return;
-      }
-      const handler = pstack.setup({
-        key: publicKey,
-        email: profile.email,
-        amount: Math.round(selectedPlan.amount * 100),
-        currency: 'NGN',
-        callback: (response: any) => {
-          const reference = response.reference || response.trxref;
-          const verifyAndUpgrade = async () => {
-            try {
-              const res = await api.post('/user/upgrade-subscription', {
-                subscription: selectedPlan.id,
-                paymentReference: reference
-              });
-              setUserPlan(res.data.user.subscription);
-              const storedUser = JSON.parse(localStorage.getItem('user') || '{}');
-              localStorage.setItem('user', JSON.stringify({ ...storedUser, subscription: res.data.user.subscription }));
-              setMessage({ type: 'success', text: 'Subscription upgraded successfully!' });
-              setShowPlanGrid(false);
-            } catch (err: any) {
-              setMessage({ type: 'error', text: err.response?.data?.error || 'Upgrade failed. Contact support.' });
-            } finally {
-              setPaymentLoading(false);
-            }
-          };
-          verifyAndUpgrade();
-        },
-        onClose: () => { setPaymentLoading(false); }
-      });
-      handler.openIframe();
-    } catch {
-      setMessage({ type: 'error', text: 'Payment initialization failed.' });
-      setPaymentLoading(false);
-    }
+    startSubscriptionPayment({
+      planId: selectedPlan.id,
+      onSuccess: (paidUser) => {
+        setUserPlan(paidUser.subscription);
+        const storedUser = JSON.parse(localStorage.getItem('user') || '{}');
+        localStorage.setItem('user', JSON.stringify({ ...storedUser, subscription: paidUser.subscription }));
+        setMessage({ type: 'success', text: 'Subscription upgraded successfully!' });
+        setShowPlanGrid(false);
+      },
+      onError: (text) => setMessage({ type: 'error', text }),
+      onClose: () => setPaymentLoading(false)
+    });
   };
 
   const planInfo: Record<string, { label: string; desc: string; perks: string[] }> = {
